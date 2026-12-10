@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ReactiveLend — deposit once, rebalanced by another chain</title>
+<style>
+  :root { --bg:#0b0f14; --panel:#121923; --line:#1e2832; --fg:#e6edf3; --muted:#8b98a8; --green:#5ee7a8; --amber:#f2b45c; --red:#f87171; }
+  * { box-sizing:border-box }
+  body { margin:0; padding:40px 24px 64px; background:var(--bg); color:var(--fg);
+         font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif }
+  .wrap { max-width:920px; margin:0 auto }
+  h1 { font-size:30px; margin:0 0 4px; letter-spacing:-.02em }
+  h2 { font-size:14px; text-transform:uppercase; letter-spacing:.06em; color:var(--green); margin:32px 0 10px }
+  .sub { color:var(--muted); font-size:13px }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin-top:16px }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px }
+  .k { color:var(--muted); font-size:12px }
+  .v { font-size:24px; font-weight:650; font-variant-numeric:tabular-nums }
+  table { width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:hidden }
+  th,td { text-align:left; padding:9px 12px; border-bottom:1px solid var(--line); font-size:14px }
+  th { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.04em }
+  input { background:#0d1219; border:1px solid var(--line); color:var(--fg); border-radius:8px; padding:10px 12px; width:100%; font:inherit }
+  button { background:var(--green); color:#07110c; border:0; border-radius:8px; padding:11px 16px; font-weight:700; cursor:pointer }
+  button.secondary { background:transparent; color:var(--fg); border:1px solid var(--line) }
+  .row { display:flex; gap:10px; margin-top:10px }
+  .note { color:var(--muted); font-size:12px; margin-top:8px }
+  code { background:#161e26; padding:2px 6px; border-radius:4px }
+  .pill { display:inline-block; padding:3px 10px; border-radius:999px; border:1px solid var(--line); color:var(--muted); font-size:12px }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>ReactiveLend</h1>
+  <div class="sub">Deposit once. Two lending pools on Sepolia. A Reactive Smart Contract on Reactive Network moves the money when the rate says so.</div>
+  <div style="margin-top:12px"><span class="pill" id="net">not connected</span></div>
+
+  <div class="grid">
+    <div class="card"><div class="k">vault TVL</div><div class="v" id="tvl">–</div></div>
+    <div class="card"><div class="k">your shares</div><div class="v" id="shares">–</div></div>
+    <div class="card"><div class="k">in Pool A</div><div class="v" id="allocA">–</div></div>
+    <div class="card"><div class="k">in Pool B</div><div class="v" id="allocB">–</div></div>
+  </div>
+
+  <h2>Pools</h2>
+  <table>
+    <tr><th>pool</th><th>supply rate</th><th>vault balance</th></tr>
+    <tr><td>Pool A</td><td id="rateA">–</td><td id="balA">–</td></tr>
+    <tr><td>Pool B</td><td id="rateB">–</td><td id="balB">–</td></tr>
+  </table>
+  <div class="note">The rebalancer only moves funds when the better pool beats the current one by at least <code id="minDelta">–</code> bps.</div>
+
+  <h2>Deposit / withdraw</h2>
+  <div class="card">
+    <input id="amount" placeholder="0.05" inputmode="decimal" />
+    <div class="row">
+      <button id="deposit">Deposit ETH</button>
+      <button id="withdraw" class="secondary">Withdraw shares</button>
+      <button id="connect" class="secondary">Connect wallet</button>
+    </div>
+    <div class="note" id="status"></div>
+  </div>
+
+  <h2>Who moves the money</h2>
+  <div class="card">
+    <div class="k">LendingRebalancer (Lasna) → VaultCallback (Sepolia) → vault.rebalance()</div>
+    <div class="note" id="rsc">loading…</div>
+    <div class="row"><button id="force" class="secondary">Owner: force a rebalance now</button></div>
+    <div class="note">The force button exists for the demo; in normal operation the callback arrives on its own when a pool's <code>RateUpdated</code> log shows a better rate.</div>
+  </div>
+</div>
+
+<script type="module">
+import { ethers } from "https://cdn.jsdelivr.net/npm/ethers@6.13.4/+esm";
+
+// Filled in after deployment (see script/Deploy.s.sol output).
+const CONFIG = window.REACTIVELEND ?? {
+  chainId: 11155111,
+  vault: "",
+  poolA: "",
+  poolB: "",
+  rsc: "",
+};
+
+const VAULT_ABI = [
+  "function deposit() payable",
+  "function withdraw(uint256)",
+  "function totalAssets() view returns (uint256)",
+  "function shares(address) view returns (uint256)",
+  "function minRateDeltaBps() view returns (uint256)",
+  "function allocations() view returns (address[], uint256[])",
+  "function rebalance() returns (bool, address, uint256)",
+];
+const POOL_ABI = [
+  "function rateBps() view returns (uint256)",
+  "function balanceOf(address) view returns (uint256)",
+  "function setRate(uint256)",
+  "function owner() view returns (address)",
+];
+
+let provider, signer, account, vault, poolA, poolB;
+const $ = (id) => document.getElementById(id);
+const eth = (wei) => Number(ethers.formatEther(wei)).toFixed(4);
+
+async function connect() {
+  if (!window.ethereum) { $("status").textContent = "No injected wallet in this browser."; return; }
+  await window.ethereum.request({ method: "eth_requestAccounts" });
+  provider = new ethers.BrowserProvider(window.ethereum);
+  signer = await provider.getSigner();
+  account = await signer.getAddress();
+  vault = new ethers.Contract(CONFIG.vault, VAULT_ABI, signer);
+  poolA = new ethers.Contract(CONFIG.poolA, POOL_ABI, signer);
+  poolB = new ethers.Contract(CONFIG.poolB, POOL_ABI, signer);
+  $("net").textContent = `Sepolia · ${account.slice(0, 6)}…${account.slice(-4)}`;
+  refresh();
+}
+
+async function refresh() {
+  if (!vault) return;
+  try {
+    const [tvl, shares, minDelta, alloc] = await Promise.all([
+      vault.totalAssets(), vault.shares(account), vault.minRateDeltaBps(), vault.allocations(),
+    ]);
+    $("tvl").textContent = eth(tvl) + " ETH";
+    $("shares").textContent = eth(shares);
+    $("minDelta").textContent = minDelta.toString();
+    const [rateA, rateB, balA, balB] = await Promise.all([
+      poolA.rateBps(), poolB.rateBps(), vault.poolCount ? poolA.balanceOf(CONFIG.vault) : 0, poolB.balanceOf(CONFIG.vault),
+    ]);
+    $("rateA").textContent = (Number(rateA) / 100).toFixed(2) + "%";
+    $("rateB").textContent = (Number(rateB) / 100).toFixed(2) + "%";
+    $("allocA").textContent = eth(alloc[1][0]) + " ETH";
+    $("allocB").textContent = eth(alloc[1][1]) + " ETH";
+    $("balA").textContent = eth(balA) + " ETH";
+    $("balB").textContent = eth(balB) + " ETH";
+  } catch (e) { $("status").textContent = "read failed: " + e.message; }
+}
+
+$("connect").onclick = connect;
+$("deposit").onclick = async () => {
+  const v = $("amount").value; if (!v) return;
+  $("status").textContent = "sending deposit…";
+  const tx = await vault.deposit({ value: ethers.parseEther(v) });
+  await tx.wait(); $("status").textContent = "deposited " + v + " ETH"; refresh();
+};
+$("withdraw").onclick = async () => {
+  const v = $("amount").value; if (!v) return;
+  $("status").textContent = "sending withdraw…";
+  const tx = await vault.withdraw(ethers.parseEther(v));
+  await tx.wait(); $("status").textContent = "withdrawn " + v + " shares"; refresh();
+};
+$("force").onclick = async () => {
+  $("status").textContent = "asking the vault to rebalance…";
+  const tx = await vault.rebalance(); await tx.wait();
+  $("status").textContent = "rebalanced"; refresh();
+};
+$("rsc").textContent = CONFIG.rsc ? `reactive contract: ${CONFIG.rsc}` : "deploy the contracts and set CONFIG";
+refresh();
+</script>
+</body>
+</html>
