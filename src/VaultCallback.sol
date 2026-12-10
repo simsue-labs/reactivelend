@@ -1,37 +1,43 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.29;
 
+import {AbstractCallback} from "@reactive/base/AbstractCallback.sol";
+import {IPayable} from "@reactive/interfaces/IPayable.sol";
 import {LendingVault} from "./LendingVault.sol";
 
 /// @title VaultCallback
 /// @notice Receives the Reactive Network callback on Sepolia and asks the vault to
 /// rebalance. The callback proxy overwrites the first 160 bits of the payload with
-/// the reactive contract's address, so a single address parameter is the proof of
-/// origin; `proxy` is the only address allowed to deliver it.
-contract VaultCallback {
-    address public immutable proxy;
-    address public immutable reactive;
+/// the address of the reactive contract that requested it, so the first argument is
+/// the proof of origin: `onlyServiceProvider` proves the call came through the
+/// proxy, `onlyCallbackSender` proves it came from our rebalancer.
+/// Inherits `AbstractCallback` so the proxy can bill this contract for the callback
+/// it delivers (`pay`/`debt`), which is how callback fees work on this network.
+contract VaultCallback is AbstractCallback {
     LendingVault public immutable vault;
     uint256 public handled;
 
     event RebalanceForwarded(address indexed reactive, bool moved);
 
-    error NotProxy();
-    error NotReactive();
-
-    constructor(address proxy_, address reactive_, LendingVault vault_) {
-        proxy = proxy_;
-        reactive = reactive_;
+    constructor(IPayable callbackProxy_, address callbackSender_, LendingVault vault_)
+        AbstractCallback(callbackProxy_, callbackSender_)
+    {
         vault = vault_;
     }
 
-    receive() external payable {}
-
-    function onRebalance(address reactive_) external returns (bool moved) {
-        if (msg.sender != proxy) revert NotProxy();
-        if (reactive_ != reactive) revert NotReactive();
+    function onRebalance(address reactive_)
+        external
+        onlyServiceProvider
+        onlyCallbackSender(reactive_)
+        returns (bool moved)
+    {
         (moved,,) = vault.rebalance();
         handled += 1;
         emit RebalanceForwarded(reactive_, moved);
+    }
+
+    /// @notice Settle any callback debt from this contract's own balance.
+    function coverDebt() external {
+        _coverDebt();
     }
 }

@@ -76,10 +76,12 @@ import { ethers } from "https://cdn.jsdelivr.net/npm/ethers@6.13.4/+esm";
 // Filled in after deployment (see script/Deploy.s.sol output).
 const CONFIG = window.REACTIVELEND ?? {
   chainId: 11155111,
-  vault: "",
-  poolA: "",
-  poolB: "",
-  rsc: "",
+  // live testnet deployment, 2026-12-11 (see DEPLOYMENT.md)
+  vault: "0x04B9214Fd35E839e758E88b167DCF04122154115",
+  poolA: "0x257E028718Ee153f3b0bedf90Da3E012E8a2B1F0",
+  poolB: "0x7A7Ee29fea4A6Fb4E99d1188983dd5941b59F8a5",
+  rsc: "0x15816B83ef6F69e5A8d561930F1d7bEBBC44e4CE",
+  callback: "0x158c746F9f250aae17CA6f439a574Be52503dD34",
 };
 
 const VAULT_ABI = [

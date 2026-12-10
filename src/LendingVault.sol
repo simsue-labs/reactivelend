@@ -97,7 +97,10 @@ contract LendingVault {
                 IPool(current).withdraw(balance, address(this));
                 idle += balance;
             }
-            if (idle > 0) _allocate(idle, best);
+            // Nothing to move is not a rebalance: report it honestly instead of
+            // emitting an event that says funds changed hands.
+            if (idle == 0) return (false, best, 0);
+            _allocate(idle, best);
             rebalanceCount += 1;
             emit Rebalanced(current, best, idle, bestRate - currentRate);
             return (true, best, idle);

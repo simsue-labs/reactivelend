@@ -130,9 +130,9 @@ contract VaultMultiPoolTest is Test {
         vault.addPool(address(poolB));
         vm.deal(alice, 100 ether);
         vm.prank(alice);
-        vault.deposit{value: 10 ether}();  // goes to pool B (500 bps)
+        vault.deposit{value: 10 ether}(); // goes to pool B (500 bps)
         poolA.setRate(900);
-        vault.rebalance();                  // all to pool A
+        vault.rebalance(); // all to pool A
     }
 
     function testWithdrawPullsFromThePoolThatHoldsFunds() public {
@@ -146,10 +146,10 @@ contract VaultMultiPoolTest is Test {
         address bob = address(0xB0B);
         vm.deal(bob, 10 ether);
         vm.prank(bob);
-        vault.deposit{value: 10 ether}();   // 50/50 shares
+        vault.deposit{value: 10 ether}(); // 50/50 shares
         vm.prank(bob);
         vault.withdraw(10 ether);
-        assertEq(alice.balance, 90 ether);  // untouched principal minus nothing
+        assertEq(alice.balance, 90 ether); // untouched principal minus nothing
         assertEq(vault.totalAssets(), 10 ether);
         assertEq(vault.shares(bob), 0);
     }
