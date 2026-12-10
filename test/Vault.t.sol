@@ -115,3 +115,42 @@ contract VaultTest is Test {
         vault.withdraw(1 ether);
     }
 }
+
+contract VaultMultiPoolTest is Test {
+    MockLendingPool poolA;
+    MockLendingPool poolB;
+    LendingVault vault;
+    address alice = address(0xA11CE);
+
+    function setUp() public {
+        poolA = new MockLendingPool("Pool A", 300);
+        poolB = new MockLendingPool("Pool B", 500);
+        vault = new LendingVault(100);
+        vault.addPool(address(poolA));
+        vault.addPool(address(poolB));
+        vm.deal(alice, 100 ether);
+        vm.prank(alice);
+        vault.deposit{value: 10 ether}();  // goes to pool B (500 bps)
+        poolA.setRate(900);
+        vault.rebalance();                  // all to pool A
+    }
+
+    function testWithdrawPullsFromThePoolThatHoldsFunds() public {
+        vm.prank(alice);
+        vault.withdraw(6 ether);
+        assertEq(poolA.balanceOf(address(vault)), 4 ether);
+        assertEq(alice.balance, 96 ether);
+    }
+
+    function testWithdrawAfterSecondDepositIsProRata() public {
+        address bob = address(0xB0B);
+        vm.deal(bob, 10 ether);
+        vm.prank(bob);
+        vault.deposit{value: 10 ether}();   // 50/50 shares
+        vm.prank(bob);
+        vault.withdraw(10 ether);
+        assertEq(alice.balance, 90 ether);  // untouched principal minus nothing
+        assertEq(vault.totalAssets(), 10 ether);
+        assertEq(vault.shares(bob), 0);
+    }
+}

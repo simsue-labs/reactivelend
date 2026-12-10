@@ -59,9 +59,16 @@ forge test -vv
 ```
 
 ```
-Ran 10 tests for test/Vault.t.sol:VaultTest          — 10 passed
-Ran  8 tests for test/Rebalancer.t.sol:RebalancerTest —  8 passed
+Ran 12 tests for test/Vault.t.sol              — 12 passed
+Ran  8 tests for test/Rebalancer.t.sol         —  8 passed
+Ran  5 tests for test/Callback.t.sol           —  5 passed
+Ran  1 test  for test/EndToEnd.t.sol           —  1 passed
 ```
+
+`EndToEnd.t.sol` is the one to read: a user deposits, both pools report a rate, pool A
+overtakes, the reactive contract emits a `Callback`, the test decodes that callback the way the
+proxy would and delivers it to `VaultCallback`, and the vault moves all liquidity to pool A —
+then the user withdraws the full principal.
 
 The rebalancer tests call `react()` from the system address with a hand-built `LogRecord`, assert the
 `Callback` payload is exactly `rebalance()`, and check that a non-system caller, an unknown pool, a
